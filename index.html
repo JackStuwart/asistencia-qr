@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Control de asistencia por QR</title>
+<style>
+  :root{
+    --bg:#e9ecef; --panel:#fff; --ink:#1c2530; --muted:#5d6b7a; --line:#d3d9df;
+    --in:#1f7a4d; --out:#1d5fa8; --warn:#c0392b; --accent:#f0b400;
+    --in-bg:#dff3e7; --out-bg:#dde9f7; --warn-bg:#fbe1de;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{ --bg:#141a21; --panel:#1d252e; --ink:#e8edf2; --muted:#9aa8b6; --line:#2e3944;
+      --in:#58c58f; --out:#6aa9ec; --warn:#ef7b6e; --in-bg:#183a2a; --out-bg:#17304d; --warn-bg:#4a1f1b; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  header{background:var(--ink);color:var(--bg);padding:14px 20px;border-bottom:6px solid var(--accent)}
+  header h1{margin:0;font-size:1.25rem;font-weight:700}
+  header p{margin:2px 0 0;font-size:.85rem;opacity:.75}
+  main{max-width:1100px;margin:0 auto;padding:16px;display:grid;gap:16px}
+  .top{display:grid;gap:16px;grid-template-columns:1fr 1fr}
+  @media (max-width:760px){.top{grid-template-columns:1fr}}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px}
+  h2{margin:0 0 12px;font-size:1.05rem}
+  #reader{width:100%;min-height:240px;background:#0003;border-radius:6px;overflow:hidden}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  button,input{font:inherit;color:inherit}
+  button{background:var(--ink);color:var(--bg);border:0;border-radius:6px;padding:9px 14px;cursor:pointer;font-weight:600}
+  button.sec{background:transparent;color:var(--ink);border:1px solid var(--line)}
+  button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+  input[type=text],input[type=date]{width:100%;padding:10px;border:2px solid var(--line);border-radius:6px;background:var(--panel)}
+  #scanInput{font-family:ui-monospace,Consolas,monospace}
+  .hint{font-size:.82rem;color:var(--muted);margin:6px 0 0}
+  #status{border-radius:8px;padding:18px;min-height:150px;border:2px solid var(--line);display:flex;flex-direction:column;justify-content:center;gap:4px}
+  #status .big{font-size:1.5rem;font-weight:800;line-height:1.2}
+  #status .name{font-size:1.15rem;font-weight:600}
+  #status.in{background:var(--in-bg);border-color:var(--in)} #status.in .big{color:var(--in)}
+  #status.out{background:var(--out-bg);border-color:var(--out)} #status.out .big{color:var(--out)}
+  #status.warn{background:var(--warn-bg);border-color:var(--warn)} #status.warn .big{color:var(--warn)}
+  #status.flash{animation:flash .6s 2}
+  @keyframes flash{50%{box-shadow:0 0 0 8px var(--accent)}}
+  @media (prefers-reduced-motion:reduce){#status.flash{animation:none}}
+  .scroll{overflow-x:auto}
+  table{width:100%;border-collapse:collapse;min-width:640px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+  th{font-size:.85rem;color:var(--muted)}
+  tr.day td{background:var(--ink);color:var(--bg);font-weight:700;border:0;padding:9px 10px}
+  tr.day small{font-weight:400;opacity:.8;margin-left:8px}
+  td.num{font-variant-numeric:tabular-nums}
+  .open{color:var(--warn);font-weight:600}
+  .empty{padding:24px;text-align:center;color:var(--muted)}
+  .filters{display:grid;grid-template-columns:minmax(150px,220px) auto auto 1fr;gap:8px;align-items:center;margin-bottom:12px}
+  @media (max-width:600px){.filters{grid-template-columns:1fr 1fr}}
+  .filters .right{margin-left:auto;grid-column:auto}
+</style>
+</head>
+<body>
+<header>
+  <h1>Control de asistencia</h1>
+  <p>Escanea el QR del trabajador: el primer escaneo del día marca entrada, el segundo salida.</p>
+</header>
+
+<main>
+  <div class="top">
+    <section>
+      <h2>Escáner</h2>
+      <div id="reader"></div>
+      <div class="row" style="margin-top:10px">
+        <button id="btnCam">Activar cámara</button>
+        <button id="btnSound" class="sec">Sonido: activado</button>
+      </div>
+      <label for="scanInput" style="display:block;margin-top:14px;font-weight:600">Pistola lectora USB</label>
+      <input id="scanInput" type="text" autocomplete="off" autofocus placeholder="Escanea aquí con la pistola…">
+      <p class="hint">Este campo recupera el foco solo. La pistola envía el texto y Enter.</p>
+    </section>
+
+    <section>
+      <h2>Último registro</h2>
+      <div id="status" aria-live="assertive">
+        <div class="big">Esperando lectura…</div>
+        <div class="name">Acerca un código QR a la cámara o a la pistola.</div>
+      </div>
+    </section>
+  </div>
+
+  <section>
+    <h2>Registros por día</h2>
+    <div class="filters">
+      <input id="fFecha" type="date" aria-label="Filtrar por día">
+      <button id="btnTodos" class="sec">Ver todos</button>
+      <button id="btnHoy" class="sec">Hoy</button>
+      <div class="row right">
+        <button id="btnCsv">Descargar CSV</button>
+      </div>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>ID</th><th>Nombre</th><th>Cargo</th><th>Hora de entrada</th><th>Hora de salida</th><th>Horas trabajadas</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script>
+(() => {
+  'use strict';
+
+  /* ---------- Configuración ---------- */
+  const STORAGE_KEY = 'asistencia_qr_v1';
+  const COOLDOWN_MS = 15000;           // enfriamiento por ID
+  const QR_REGEX = /ID:\s*(\d+)\s*\|\s*Nombre:\s*(.+?)\s*\|\s*Cargo:\s*(.+)$/i;
+
+  /* ---------- Estado ---------- */
+  let registros = load();              // [{id,nombre,cargo,fecha,entrada,salida}]
+  const ultimoEscaneo = new Map();     // id -> timestamp (cooldown)
+  let ultimoError = {texto:'', t:0};
+  let sonidoOn = true;
+  let scanner = null, camaraActiva = false;
+
+  const $ = id => document.getElementById(id);
+  const scanInput = $('scanInput'), statusEl = $('status');
+
+  /* ---------- Persistencia ---------- */
+  function load(){
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; }
+    catch { return []; }
+  }
+  function save(){
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(registros)); }
+    catch { alert('No se pudo guardar en el navegador (almacenamiento lleno o bloqueado).'); }
+  }
+
+  /* ---------- Utilidades de fecha/hora (hora local del dispositivo) ---------- */
+  const pad = n => String(n).padStart(2,'0');
+  const fechaLocal = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+  const horaTxt = iso => iso ? new Date(iso).toLocaleTimeString('es-PE',{hour12:false}) : '';
+  function duracion(ini, fin){
+    const s = Math.max(0, Math.round((new Date(fin) - new Date(ini)) / 1000));
+    return { s, txt: `${Math.floor(s/3600)} h ${pad(Math.floor(s%3600/60))} min`, dec: (s/3600).toFixed(2) };
+  }
+  function fechaLarga(f){
+    const [y,m,d] = f.split('-').map(Number);
+    const t = new Date(y, m-1, d).toLocaleDateString('es-PE',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  }
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  /* ---------- Sonidos (Web Audio, sin archivos externos) ---------- */
+  let audioCtx;
+  function beep(freq, dur, delay=0, type='sine'){
+    if(!sonidoOn) return;
+    try{
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = type; o.frequency.value = freq;
+      o.connect(g); g.connect(audioCtx.destination);
+      const t0 = audioCtx.currentTime + delay;
+      g.gain.setValueAtTime(0.25, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      o.start(t0); o.stop(t0 + dur);
+    }catch{}
+  }
+  const sonidoEntrada = () => beep(880, .18);
+  const sonidoSalida  = () => { beep(660, .15); beep(880, .15, .2); };
+  const sonidoError   = () => { beep(200, .25, 0, 'square'); beep(200, .25, .32, 'square'); beep(200, .25, .64, 'square'); };
+
+  /* ---------- Panel de estado ---------- */
+  function mostrar(clase, titulo, detalle){
+    statusEl.className = clase;
+    statusEl.innerHTML = `<div class="big">${esc(titulo)}</div><div class="name">${detalle}</div>`;
+    void statusEl.offsetWidth;                 // reinicia animación
+    if(clase !== 'info') statusEl.classList.add('flash');
+  }
+
+  /* ---------- Parseo del QR ---------- */
+  function parsear(texto){
+    const m = QR_REGEX.exec(texto.trim());
+    if(!m) return null;
+    return { id: String(parseInt(m[1],10)), nombre: m[2].trim(), cargo: m[3].trim() };
+  }
+
+  /* ---------- Lógica principal de entrada/salida ---------- */
+  function procesar(texto){
+    texto = (texto || '').trim();
+    if(!texto) return;
+    const p = parsear(texto);
+
+    if(!p){
+      // Evita repetir alarma si la cámara lee el mismo QR inválido varias veces
+      const ahora = Date.now();
+      if(ultimoError.texto === texto && ahora - ultimoError.t < 3000) return;
+      ultimoError = {texto, t: ahora};
+      mostrar('warn','QR no válido','Formato esperado: ID: 1 | Nombre: … | Cargo: …');
+      sonidoError();
+      return;
+    }
+
+    // Cooldown de 15 s por ID
+    const ahora = Date.now();
+    const previo = ultimoEscaneo.get(p.id);
+    if(previo && ahora - previo < COOLDOWN_MS){
+      const resta = Math.ceil((COOLDOWN_MS - (ahora - previo)) / 1000);
+      statusEl.querySelector('.name') && (statusEl.querySelector('.name').innerHTML =
+        `${esc(p.nombre)} — espera ${resta} s antes de volver a escanear.`);
+      return;                                    // sin sonido ni cambios
+    }
+    ultimoEscaneo.set(p.id, ahora);
+
+    const ts = new Date();
+    const hoy = fechaLocal(ts);
+    const fila = registros.find(r => r.id === p.id && r.fecha === hoy);
+    const detalle = `${esc(p.nombre)}<br><small>${esc(p.cargo)} · ID ${esc(p.id)}</small>`;
+
+    if(!fila){
+      // 1) Sin registro hoy: nueva fila con entrada
+      registros.push({ ...p, fecha: hoy, entrada: ts.toISOString(), salida: null });
+      save();
+      mostrar('in','Entrada registrada', `${detalle}<br><small>Hora: ${horaTxt(ts.toISOString())}</small>`);
+      sonidoEntrada();
+    } else if(!fila.salida){
+      // 2) Tiene entrada, sin salida: cerrar jornada
+      fila.salida = ts.toISOString();
+      save();
+      const d = duracion(fila.entrada, fila.salida);
+      mostrar('out','Salida registrada', `${detalle}<br><small>Hora: ${horaTxt(fila.salida)} · Total: ${d.txt}</small>`);
+      sonidoSalida();
+    } else {
+      // 3) Jornada ya cerrada
+      mostrar('warn','Jornada ya cerrada', `${detalle}<br><small>Entrada ${horaTxt(fila.entrada)} · Salida ${horaTxt(fila.salida)}</small>`);
+      sonidoError();
+    }
+    render();
+  }
+
+  /* ---------- Tabla agrupada por día ---------- */
+  function render(){
+    const filtro = $('fFecha').value;
+    const lista = registros.filter(r => !filtro || r.fecha === filtro);
+    const tbody = $('tbody');
+    if(!lista.length){
+      tbody.innerHTML = `<tr><td colspan="6" class="empty">${filtro ? 'No hay registros en este día.' : 'Aún no hay registros. Escanea un QR para comenzar.'}</td></tr>`;
+      return;
+    }
+    const porDia = {};
+    lista.forEach(r => (porDia[r.fecha] = porDia[r.fecha] || []).push(r));
+    let html = '';
+    Object.keys(porDia).sort().reverse().forEach(f => {
+      const filas = porDia[f].sort((a,b) => a.entrada.localeCompare(b.entrada));
+      html += `<tr class="day"><td colspan="6">${esc(fechaLarga(f))}<small>${filas.length} trabajador(es)</small></td></tr>`;
+      filas.forEach(r => {
+        const total = r.salida ? duracion(r.entrada, r.salida).txt : '';
+        html += `<tr><td class="num">${esc(r.id)}</td><td>${esc(r.nombre)}</td><td>${esc(r.cargo)}</td>
+          <td class="num">${horaTxt(r.entrada)}</td>
+          <td class="num">${r.salida ? horaTxt(r.salida) : '<span class="open">Sin salida</span>'}</td>
+          <td class="num">${total}</td></tr>`;
+      });
+    });
+    tbody.innerHTML = html;
+  }
+
+  /* ---------- Exportación CSV (UTF-8 con BOM) ---------- */
+  function exportarCSV(){
+    if(!registros.length){ alert('No hay registros para exportar.'); return; }
+    const q = v => `"${String(v ?? '').replace(/"/g,'""')}"`;
+    const cab = ['Fecha','ID','Nombre','Cargo','Hora de Entrada','Hora de Salida','Horas trabajadas','Horas (decimal)'];
+    const filas = [...registros]
+      .sort((a,b) => a.fecha.localeCompare(b.fecha) || a.entrada.localeCompare(b.entrada))
+      .map(r => {
+        const d = r.salida ? duracion(r.entrada, r.salida) : null;
+        return [r.fecha, r.id, r.nombre, r.cargo, horaTxt(r.entrada), horaTxt(r.salida), d ? d.txt : '', d ? d.dec : ''];
+      });
+    const csv = '\uFEFF' + [cab, ...filas].map(f => f.map(q).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8;'}));
+    const a = document.createElement('a');
+    a.href = url; a.download = `asistencia_${fechaLocal(new Date())}.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  /* ---------- Cámara ---------- */
+  async function alternarCamara(){
+    const btn = $('btnCam');
+    if(camaraActiva){
+      try{ await scanner.stop(); scanner.clear(); }catch{}
+      camaraActiva = false; btn.textContent = 'Activar cámara'; return;
+    }
+    if(typeof Html5Qrcode === 'undefined'){
+      alert('No se pudo cargar la librería del escáner. Revisa tu conexión a internet.'); return;
+    }
+    try{
+      scanner = scanner || new Html5Qrcode('reader');
+      await scanner.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: (w,h) => { const s = Math.floor(Math.min(w,h)*0.75); return {width:s,height:s}; } },
+        texto => procesar(texto),
+        () => {}                                  // errores de frame: se ignoran
+      );
+      camaraActiva = true; btn.textContent = 'Detener cámara';
+    }catch(e){
+      alert('No se pudo acceder a la cámara. Concede el permiso y usa HTTPS o localhost.\n' + e);
+    }
+  }
+
+  /* ---------- Pistola lectora USB: auto-foco y Enter ---------- */
+  scanInput.addEventListener('keydown', e => {
+    if(e.key === 'Enter'){ e.preventDefault(); procesar(scanInput.value); scanInput.value = ''; }
+  });
+  // Recupera el foco salvo que el usuario esté usando otro control
+  scanInput.addEventListener('blur', () => setTimeout(() => {
+    const a = document.activeElement;
+    if(!a || a === document.body) scanInput.focus();
+  }, 150));
+  document.addEventListener('click', e => {
+    if(!e.target.closest('input,button')) scanInput.focus();
+  });
+
+  /* ---------- Eventos de la interfaz ---------- */
+  $('btnCam').addEventListener('click', alternarCamara);
+  $('btnCsv').addEventListener('click', exportarCSV);
+  $('fFecha').addEventListener('change', render);
+  $('btnTodos').addEventListener('click', () => { $('fFecha').value = ''; render(); });
+  $('btnHoy').addEventListener('click', () => { $('fFecha').value = fechaLocal(new Date()); render(); });
+  $('btnSound').addEventListener('click', e => {
+    sonidoOn = !sonidoOn;
+    e.target.textContent = 'Sonido: ' + (sonidoOn ? 'activado' : 'silenciado');
+    if(sonidoOn) beep(660, .1);
+  });
+
+  render();
+  scanInput.focus();
+})();
+</script>
+</body>
+</html>
