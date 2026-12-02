@@ -121,7 +121,7 @@
   const jset = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 
   /* ---------- Configuración por dispositivo ---------- */
-  let cfg = jget('asist_cfg', {});
+  let cfg = { u: 'https://script.google.com/macros/s/AKfycbxwndXLdd3sEMev7SRt_B69UgXI0XmPhkHr6EhZkjJqudiz0nDLoeMsBX_dflTzHFpaag/exec', k: 'TVS123' };
   const hp = new URLSearchParams(location.hash.slice(1));
   if (hp.get('u') && hp.get('k')) {                      // atajo: #u=...&k=...
     cfg = { u: hp.get('u'), k: hp.get('k') }; jset('asist_cfg', cfg);
